@@ -9,6 +9,8 @@ namespace Soenneker.Stripe.Extensions.Decimals;
 /// </summary>
 public static class StripeDecimalExtension
 {
+    private const decimal _achGrossAtCap = StripeConstants.AchMaxFee / StripeConstants.AchFeePercentage;
+
     private static void EnsureCardInRange(decimal value, string paramName)
     {
         if (value is < StripeConstants.CardMinAmount or > StripeConstants.CardMaxAmount)
@@ -31,17 +33,19 @@ public static class StripeDecimalExtension
     public static decimal CalculateStripeFee(this decimal amount, bool ach = false)
     {
         if (ach)
-            EnsureAchInRange(amount, nameof(amount));
-        else
-            EnsureCardInRange(amount, nameof(amount));
+            return CalculateAchFee(amount);
 
-        decimal roundedAmount = amount.ToCurrency(); // Even rounding
+        EnsureCardInRange(amount, nameof(amount));
+        return (amount.ToCurrency() * StripeConstants.DefaultCardFeePercentage + StripeConstants.DefaultCardFixedFee).RoundStripeCurrency();
+    }
 
-        decimal fee = ach
-            ? Math.Min(roundedAmount * StripeConstants.AchFeePercentage, StripeConstants.AchMaxFee)
-            : roundedAmount * StripeConstants.DefaultCardFeePercentage + StripeConstants.DefaultCardFixedFee;
-
-        return fee.RoundStripeCurrency();
+    private static decimal CalculateAchFee(decimal amount)
+    {
+        EnsureAchInRange(amount, nameof(amount));
+        decimal rounded = amount.ToCurrency();
+        return rounded >= _achGrossAtCap
+            ? StripeConstants.AchMaxFee
+            : (rounded * StripeConstants.AchFeePercentage).RoundStripeCurrency();
     }
 
     /// <summary>
@@ -76,22 +80,17 @@ public static class StripeDecimalExtension
         if (netAmount <= 0)
             throw new ArgumentOutOfRangeException(nameof(netAmount), netAmount, "Net amount must be positive.");
 
-        decimal percentage = ach ? StripeConstants.AchFeePercentage : StripeConstants.DefaultCardFeePercentage;
-        decimal fixedFee = ach ? 0m : StripeConstants.DefaultCardFixedFee;
-
+        const decimal achNetAtCap = _achGrossAtCap - StripeConstants.AchMaxFee;
         decimal gross;
-
         if (ach)
         {
-            decimal netAmountAtFeeCap = StripeConstants.AchMaxFee / percentage - StripeConstants.AchMaxFee;
-
-            gross = netAmount >= netAmountAtFeeCap
+            gross = netAmount >= achNetAtCap
                 ? netAmount + StripeConstants.AchMaxFee
-                : netAmount / (1 - percentage);
+                : netAmount / (1m - StripeConstants.AchFeePercentage);
         }
         else
         {
-            gross = (netAmount + fixedFee) / (1 - percentage);
+            gross = (netAmount + StripeConstants.DefaultCardFixedFee) / (1m - StripeConstants.DefaultCardFeePercentage);
         }
 
         gross = gross.RoundStripeCurrency();
@@ -151,19 +150,13 @@ public static class StripeDecimalExtension
     public static (decimal Total, decimal PercentagePortion, decimal FixedPortion) CalculateStripeFeeBreakdown(this decimal amount, bool ach = false)
     {
         if (ach)
-            EnsureAchInRange(amount, nameof(amount));
-        else
-            EnsureCardInRange(amount, nameof(amount));
-
-        decimal roundedAmount = amount.ToCurrency();
-
-        if (ach)
         {
-            decimal percentageFee = roundedAmount * StripeConstants.AchFeePercentage;
-            decimal cappedFee = Math.Min(percentageFee, StripeConstants.AchMaxFee);
-            return (cappedFee.RoundStripeCurrency(), cappedFee.RoundStripeCurrency(), 0m);
+            decimal fee = CalculateAchFee(amount);
+            return (fee, fee, 0m);
         }
 
+        EnsureCardInRange(amount, nameof(amount));
+        decimal roundedAmount = amount.ToCurrency();
         decimal percentagePortion = roundedAmount * StripeConstants.DefaultCardFeePercentage;
         decimal fixedPortion = StripeConstants.DefaultCardFixedFee;
         decimal total = (percentagePortion + fixedPortion).RoundStripeCurrency();

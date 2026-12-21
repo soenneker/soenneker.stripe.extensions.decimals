@@ -69,6 +69,17 @@ public sealed class StripeDecimalExtensionTests : UnitTest
         netBack.Should().BeApproximately(desiredNet, 0.05m);
     }
 
+    [Test]
+    [Arguments("619.00", "623.99")]
+    [Arguments("619.99", "624.99")]
+    [Arguments("620.00", "625.00")]
+    [Arguments("620.01", "625.01")]
+    [Arguments("999995.00", "1000000.00")]
+    public void Gross_for_net_at_the_ach_cap(string net, string gross)
+    {
+        D(net).CalculateGrossForNetAmount(ach: true).Should().Be(D(gross));
+    }
+
     // 6. Fee-breakdown (card)
     [Test]
     [Arguments("150.00")]
